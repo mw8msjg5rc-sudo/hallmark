@@ -15,6 +15,8 @@ import numpy as np
 
 W, H, FPS, SR = 1080, 1920, 30, 48000
 HERE = Path(__file__).resolve().parent
+# How loud each effect goes into the mix, so that all sound about equally strong. The others get 0.55.
+LEVEL = {"slideup": 0.25, "slidedown": 0.25, "whoosh": 1.1, "bonk": 0.9}
 DISK = "https://download.blender.org/"
 # Films whose makers allow reuse (CC BY) and hand out the file themselves, by the id of their own YouTube upload.
 # YouTube's Creative Commons filter is no proof: many uploads there are stolen.
@@ -249,7 +251,7 @@ def mix(plan, video, total):
         for name in c.get("sfx", []):
             s = audio(HERE / "sounds" / f"{name}.flac")
             # A build-up ends where its clip starts, everything else begins there.
-            place(s, c["start"] - (len(s) / SR if name in ("riser", "drumroll") else 0.12 if name == "whoosh" else 0), 0.55)
+            place(s, c["start"] - (len(s) / SR if name in ("riser", "drumroll") else 0.12 if name == "whoosh" else 0), LEVEL.get(name, 0.55))
     if plan.get("music"):
         m = audio(HERE / "sounds" / f"{plan['music']}.mp3")
         place(np.tile(m, (len(out) // len(m) + 1, 1)), 0, 0.2)
@@ -296,7 +298,8 @@ def render(plan_file, out, shortest=61):
     mix(plan, video, total).tofile(tmp / "a.f32")
     ff = subprocess.Popen(["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
                            "-f", "f32le", "-ac", "2", "-ar", str(SR), "-i", "a.f32", "-vf", "eq=saturation=1.15:contrast=1.04,ass=c.ass,format=yuv420p",
-                           "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-ar", str(SR), "-c:v", "libx264", "-preset", "fast", "-crf", "20",
+                           # Phone speakers swallow quiet passages, so they come up a little.
+                           "-af", "acompressor=threshold=-26dB:ratio=3:attack=15:release=250:makeup=4,loudnorm=I=-13.5:TP=-2:LRA=7", "-ar", str(SR), "-c:v", "libx264", "-preset", "fast", "-crf", "20",
                            # 32 MB is the most the app page can hold per video.
                            "-maxrate", f"{int(min(6000, 225000 / total))}k", "-bufsize", "6000k", "-c:a", "aac", "-b:a", "160k",
                            "-movflags", "+faststart", str(out.resolve())], stdin=subprocess.PIPE, cwd=tmp)
