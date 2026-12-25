@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Turn a long, viral, free-to-reuse video into upright TikToks and YouTube Shorts.
 
-  clip.py find                        most viewed videos of the trusted channels, best first
-  clip.py fetch "TITLE" DIR           download the film's Wikimedia Commons copy to DIR/source.*
+  clip.py find                        films that may be reused, with their views on YouTube
+  clip.py fetch "TITLE" DIR           download the makers' own file to DIR/source.*
   clip.py look VIDEO                  cuts, loud moments and contact sheets to plan the edit from
   clip.py words VIDEO                 what is said and when, for captions in the original language
   clip.py render EDIT.json OUT.mp4    render the edit plan and check the result
 """
-import difflib, json, os, re, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
+import json, os, re, shutil, subprocess, sys, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -15,14 +15,15 @@ import numpy as np
 
 W, H, FPS, SR = 1080, 1920, 30, 48000
 HERE = Path(__file__).resolve().parent
-# Channel ids, not names, of people who published their own work for reuse (CC BY).
-# YouTube's Creative Commons filter alone is no proof: many uploads there are stolen.
-CHANNELS = {
-    "UCSMOQeBJ2RAnuFungnQOxLg": "Blender",
-    "UCz75RVbH8q2jdBJ4SnwuZZQ": "Blender Studio",
+DISK = "https://download.blender.org/"
+# Films whose makers allow reuse (CC BY) and hand out the file themselves, by the id of their own YouTube upload.
+# YouTube's Creative Commons filter is no proof: many uploads there are stolen.
+FILMS = {
+    "aqz-KE-bpKQ": ("Big Buck Bunny", "demo/movies/BBB/bbb_sunflower_2160p_30fps_normal.mp4.zip", "peach.blender.org"),
+    "eRsGyueVLvQ": ("Sintel", "durian/movies/Sintel.2010.1080p.mkv.zip", "durian.blender.org"),
+    "R6MlUcmOul8": ("Tears of Steel", "demo/movies/ToS/tearsofsteel_4k.mov.zip", "mango.blender.org"),
+    "Z4C82eyhwgU": ("Caminandes 2: Gran Dillama", "demo/movies/caminandes_gran_dillama.mp4.zip", "caminandes.com"),
 }
-SEARCHES = ["big buck bunny", "blender open movie", "blender studio funny short film", "caminandes llama",
-            "sprite fright", "agent 327 barbershop", "wing it blender", "blender foundation short film"]
 
 
 def run(*cmd):
@@ -32,59 +33,34 @@ def run(*cmd):
     return r
 
 
-def get(url, dest=None):
-    for attempt in range(3):
-        try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "clips/1.0"}), timeout=60) as r:
-                if dest is None:
-                    return r.read()
-                part = dest.with_suffix(".part")
-                with open(part, "wb") as f:
-                    while chunk := r.read(1 << 20):
-                        f.write(chunk)
-                part.rename(dest)
-                return
-        except urllib.error.HTTPError as e:
-            if e.code != 429 or attempt == 2:
-                raise
-            wait = int(e.headers.get("Retry-After") or 60)
-            print(f"The server asks for a break of {wait}s.", flush=True)
-            time.sleep(wait + 5)
-
-
 # ---------------------------------------------------------------- find and fetch
 
 def find():
     import yt_dlp
 
-    def search(words):
+    def views(item):
         with yt_dlp.YoutubeDL({"quiet": True, "extract_flat": True}) as y:
-            return y.extract_info(f"ytsearch30:{words}", download=False)["entries"]
+            hits = y.extract_info(f"ytsearch20:{item[1][0]} blender", download=False)["entries"]
+        return next(((e.get("view_count") or 0, e.get("duration") or 0) for e in hits if e["id"] == item[0]), (0, 0)), item[1]
 
     with ThreadPoolExecutor(4) as ex:
-        hits = {e["id"]: e for es in ex.map(search, SEARCHES) for e in es}
-    good = [e for e in hits.values() if e.get("channel_id") in CHANNELS and (e.get("duration") or 0) >= 90]
-    for e in sorted(good, key=lambda e: -(e.get("view_count") or 0))[:25]:
-        print(f"{e.get('view_count') or 0:>12,}  {int(e['duration']) // 60:>3} min  {CHANNELS[e['channel_id']]:<15} {e['title']}")
+        for (seen, secs), (title, _, site) in sorted(ex.map(views, FILMS.items()), reverse=True):
+            print(f"{seen:>12,} views  {int(secs) // 60:>3} min  {title}  (c) Blender Foundation, CC BY 3.0, {site}")
 
 
 def fetch(title, folder):
+    path = next((f[1] for f in FILMS.values() if f[0].lower() == title.lower()), None)
+    if not path:
+        sys.exit("Unknown film. Take a title from: " + ", ".join(f[0] for f in FILMS.values()))
     folder.mkdir(parents=True, exist_ok=True)
-    query = urllib.parse.urlencode({
-        "action": "query", "format": "json", "generator": "search", "gsrnamespace": 6, "gsrlimit": 20, "gsrsearch": f"filetype:video {title}",
-        "prop": "videoinfo", "viprop": "url|size|extmetadata", "viextmetadatafilter": "LicenseShortName"})
-    pages = json.loads(get(f"https://commons.wikimedia.org/w/api.php?{query}")).get("query", {}).get("pages", {}).values()
-    same = lambda p: difflib.SequenceMatcher(None, title.lower(), p["title"][5:].rsplit(".", 1)[0].lower()).ratio()
-    found = sorted((p for p in pages if p["videoinfo"][0].get("duration", 0) >= 60), key=lambda p: (-same(p), -p["videoinfo"][0]["height"]))
-    for p in found[:6]:
-        i = p["videoinfo"][0]
-        licence = i["extmetadata"].get("LicenseShortName", {}).get("value", "licence?")
-        print(f"  {same(p):.2f}  {i['duration']:.0f}s {i['width']}x{i['height']}  {licence}  {p['title']}")
-    if not found or same(found[0]) < 0.5:
-        sys.exit("No matching film on Wikimedia Commons. Take the next one, or fetch by a title above.")
-    url = found[0]["videoinfo"][0]["url"]
-    dest = folder / ("source" + Path(urllib.parse.urlparse(url).path).suffix)
-    get(url, dest)
+    pack = folder / "film.zip"
+    run("curl", "-fsSL", "--retry", 3, "-o", pack, DISK + path)
+    with zipfile.ZipFile(pack) as z:
+        film = max(z.infolist(), key=lambda i: i.file_size)
+        dest = folder / ("source" + Path(film.filename).suffix)
+        with z.open(film) as src, open(dest, "wb") as out:
+            shutil.copyfileobj(src, out)
+    pack.unlink()
     print(dest)
 
 
@@ -295,10 +271,20 @@ def check_plan(plan):
         sys.exit("The edit plan has mistakes:\n  " + "\n  ".join(bad))
 
 
+def flashes(clips, cuts):
+    """Clips that show a sliver of the scene before or after the one they are meant to show."""
+    return [f"clip {n} ({c['from']} to {c['to']}) has a cut of the film at {t}" for n, c in enumerate(clips, 1) if c.get("speed", 1)
+            for t in cuts if c["from"] < t < c["to"] - 0.02 and (t <= c["from"] + 0.4 or t >= c["to"] - 0.4)]
+
+
 def render(plan_file, out, shortest=61):
     plan = json.loads(plan_file.read_text())
     check_plan(plan)
     video = plan_file.parent / plan["source"]
+    seen = video.parent / "look.txt"
+    slivers = flashes(plan["clips"], [float(t) for t in seen.read_text().split("cuts:")[1].split()]) if seen.exists() else []
+    if slivers:
+        sys.exit("Another scene flashes up. Move the start or the end past the cut:\n  " + "\n  ".join(slivers))
     total = plan_times(plan["clips"])
     if not shortest <= total <= 175:
         sys.exit(f"The edit is {total:.1f}s long. It must be between {shortest} and 175 seconds.")

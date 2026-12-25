@@ -27,6 +27,11 @@ class Clip(unittest.TestCase):
         for part in ("'part' is missing", "clip 1 ends before", "'bang'", "clip 2 is frozen", "'nope'"):
             self.assertIn(part, str(e.exception))
 
+    def test_a_sliver_of_another_scene_is_found(self):
+        clips = [{"from": 10, "to": 12}, {"from": 20, "to": 22}, {"from": 20.2, "speed": 0, "hold": 1}]
+        self.assertEqual(clip.flashes(clips, [10, 11, 12]), [])
+        self.assertEqual([f[:6] for f in clip.flashes(clips, [10.2, 11.8, 20.3])], ["clip 1", "clip 1", "clip 2"])
+
     def test_render_makes_an_upright_video_of_the_planned_length(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)

@@ -6,7 +6,7 @@ Nobody watches the run, so ask nothing. The user reads German. Write notes on th
 
 ## Rules that never bend
 
-- Use only films that `clip.py find` lists and `clip.py fetch` gets. They are free to reuse (CC BY). Never download from YouTube, never use a creator's video without a licence or their written permission. A Short over one minute with a copyright claim is blocked by YouTube, and strikes cost the user the channel.
+- Use only films that `clip.py find` lists and `clip.py fetch` gets. They are free to reuse (CC BY) and come from the makers' own server. Never download from YouTube, never use a creator's video without a licence or their written permission. A Short over one minute with a copyright claim is blocked by YouTube, and strikes cost the user the channel.
 - Always keep the credit in the picture and in the caption. CC BY asks for the makers, the licence and a note that the film was edited.
 - The audience is children. Leave out blood, death, weapons aimed at people, nudity and swearing, even when the film has them. If a film has no other good scenes, take the next one.
 - Keep the original language and sound. No voice-over, no dubbing. Text on screen is in the film's language, English when nobody speaks.
@@ -23,12 +23,12 @@ Run everything below with `/tmp/clips-venv/bin/python clips/clip.py`, and keep f
 
 ## Steps
 
-After each step, write to the document `state/run` of the page (`db_write`, op `merge`, with `ifVersion`): `step` (`search`, `fetch`, `scenes`, `cut`, `done` or `error`), `note` (one German sentence) and `updatedAt` (ISO time, UTC). If something fails for good, write `error` with a note that says what the user can do.
+After each step, write to the document `state/run` of the page (`db_write`, op `merge`, with `ifVersion`): `step` (`search`, `fetch`, `scenes`, `cut`, `done` or `error`), `note` (one German sentence) and `updatedAt` (the real time from `date -u +%Y-%m-%dT%H:%M:%SZ`, never a guess: the page calls a run stuck when it is too old). If something fails for good, write `error` with a note that says what the user can do.
 
-1. **search**: `find`. Read the `videos` collection of the page first and leave out films it already has. Take the most viewed film that is funny or exciting for children and has enough story for two or three parts. When none is left, write `error` and say so.
-2. **fetch**: `fetch "TITLE" DIR`. Use the plain film title. Read the list it prints: the length must fit the YouTube video. Wikimedia may ask for a break of ten minutes, the tool waits by itself. Run it in the background.
-3. **scenes**: `look`, then `words` if anyone speaks. Look at every contact sheet and read the lists. Write down each gag: when it starts, when it lands, who reacts.
-4. **cut**: write one plan per part, render, check, fix, render again.
+1. **search**: `find`. Read the `videos` collection of the page first and leave out films it already has. Take the most viewed film that is funny or exciting for children and has enough story for two or three parts. When none is left, take the one cut longest ago and tell a different story from it: other scenes, other hooks, a new document name (`<film>-b-<part>`).
+2. **fetch**: `fetch "TITLE" DIR`. Use the plain film title. It prints where the film lands: `DIR/source.mp4`, or `.mkv` or `.mov`.
+3. **scenes**: `look`, then `words` if anyone speaks. A 4K film takes a few minutes, so run it in the background. Look at every contact sheet and read the lists. For the scenes you want, make a finer sheet with two frames per second, and write down each gag: when it starts, when it lands, who reacts, and where in the picture (`x`).
+4. **cut**: write one plan per part, render the parts at the same time in the background, check, fix, render again.
 5. **done**: upload the files with `upload_asset`, at most two per call. Then write one document per part to `videos/<film>-<part>`: `run` (same for all parts), `film`, `why` (views, in German), `part` (number), `title`, `url` (from the upload), `caption`, `createdAt`. Last, set `state/run` to `done`.
 
 The caption has a hook line, three to five hashtags, and the credit, for example:
@@ -50,7 +50,7 @@ The caption has a hook line, three to five hashtags, and the credit, for example
 
 ```json
 {
-  "source": "source.webm",
+  "source": "source.mp4",
   "part": "PART 1/3",
   "hook": "HE PICKED THE WRONG BUNNY",
   "credit": "Big Buck Bunny (c) Blender Foundation, CC BY 3.0",
@@ -77,4 +77,4 @@ A part lasts 61 to 90 seconds.
 
 ## Check before upload
 
-Make a contact sheet of each finished part, one frame per second, and look at it. Every point must hold: the subject is in the picture and not cut off, texts are readable and off the faces, no part of a cut-away scene flashes up, the first frame makes you stop, the end makes you want the next part. Fix and render again until it does.
+Make a contact sheet of each finished part, one frame per second, and look at it. Every point must hold: the subject is in the picture and not cut off, texts are readable and off the faces, no part of a cut-away scene flashes up, the first frame makes you stop, the end makes you want the next part. Fix and render again until it does. `render` refuses a clip that starts or ends just beside a cut of the film, but it misses cuts between two similar shots, so look at the first and last picture of each clip yourself.
